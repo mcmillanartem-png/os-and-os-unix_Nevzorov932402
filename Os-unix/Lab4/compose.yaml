@@ -1,12 +1,9 @@
 services:
   broker:
     image: redis:7-alpine
-    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 1s
-      timeout: 3s
-      retries: 10
 
   worker:
     build: .
@@ -18,7 +15,4 @@ services:
   controller:
     build: .
     command: python -u /controller.py
-    restart: "no"
-    depends_on:
-      broker: {condition: service_healthy}
-      worker: {condition: service_started}
+    depends_on: {broker: {condition: service_healthy}}

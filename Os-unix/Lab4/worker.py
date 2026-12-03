@@ -1,4 +1,3 @@
-import signal
 import socket
 import time
 
@@ -6,23 +5,19 @@ import redis
 
 r = redis.Redis(host="broker", decode_responses=True)
 me = socket.gethostname()
+inflight = f"processing:{me}"      # личный список «задача взята, но не завершена»
 
-running = True
+# Если воркер убили посреди работы, после перезапуска (имя контейнера то же)
+# возвращаем его недоделанную задачу обратно в очередь.
+while r.lmove(inflight, "tasks", "RIGHT", "RIGHT"):
+    pass
 
-def stop(signum, frame):
-    global running
-    running = False
-    print(f"{me}: получен сигнал {signum}, завершаю после текущей задачи")
-
-signal.signal(signal.SIGTERM, stop)
-signal.signal(signal.SIGINT, stop)
-
-while running:
-    item = r.brpop("tasks", timeout=1)
-    if item is None:
-        continue
-    _, n = item
-    time.sleep(1)
-    r.lpush("results", f"{n}^2 = {int(n) ** 2}  (выполнил {me})")
-
-print(f"{me}: остановлен")
+while True:
+    # Атомарно: задача уходит из tasks в inflight, не пропадая из Redis.
+    n = r.blmove("tasks", inflight, 0, "RIGHT", "LEFT")
+    time.sleep(1)                  # имитация работы
+    # Атомарно (MULTI/EXEC): отдаём результат и снимаем задачу с учёта.
+    pipe = r.pipeline(transaction=True)
+    pipe.lpush("results", f"{n}^2 = {int(n) ** 2}  (выполнил {me})")
+    pipe.lrem(inflight, 1, n)
+    pipe.execute()
